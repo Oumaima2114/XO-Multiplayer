@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Crown & Cross - Le Jeu Royal</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="container">
+    <h1>Crown & Cross</h1>
+    <p class="subtitle">Le Jeu Royal du Morpion</p>
+    
+    <!-- Section Connexion -->
+    <div id="loginSection">
+      <input type="text" id="playerName" placeholder="Votre nom">
+      <button id="setName">Commencer</button>
+    </div>
+
+    <!-- Section Salle -->
+    <div id="roomSection" style="display: none;">
+      <div class="room-controls">
+        <input id="roomName" type="text" placeholder="Nom de la salle">
+        <button id="createRoom">Créer une salle</button>
+        <button id="joinRoom">Rejoindre une salle</button>
+        <button id="refreshRooms">Rafraîchir les salles</button>
+      </div>
+      <div id="roomsList">
+        <h3>Salles disponibles</h3>
+        <ul id="activeRooms"></ul>
+      </div>
+    </div>
+
+    <!-- Section Jeu -->
+    <div id="gameSection" style="display: none;">
+      <h2 id="roomInfo"></h2>
+      <div id="playerInfo">
+        <div id="player1" class="player">Joueur X: <span></span></div>
+        <div id="player2" class="player">Joueur O: <span></span></div>
+      </div>
+      
+      <div id="gameBoard" class="board">
+        <div class="cell" data-index="0"></div>
+        <div class="cell" data-index="1"></div>
+        <div class="cell" data-index="2"></div>
+        <div class="cell" data-index="3"></div>
+        <div class="cell" data-index="4"></div>
+        <div class="cell" data-index="5"></div>
+        <div class="cell" data-index="6"></div>
+        <div class="cell" data-index="7"></div>
+        <div class="cell" data-index="8"></div>
+      </div>
+
+      <div id="gameStatus"></div>
+      
+      <div id="scoreBoard">
+        <h3>Scores</h3>
+        <div id="scores"></div>
+      </div>
+
+      <button id="leaveRoom">Quitter la salle</button>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+  <script>
+    const socket = io();
+    let playerName = '';
+    let currentRoom = '';
+    let playerSymbol = '';
+
+    // Fonction pour mettre à jour la liste des salles
+    function updateRoomsList(rooms) {
+      const roomsList = $('#activeRooms');
+      roomsList.empty();
+      rooms.forEach(room => {
+        const playerCount = room.players.length;
+        const isFull = playerCount >= 2;
+        const roomHtml = `
+          <li class="room-item ${isFull ? 'full' : ''}">
+            <span class="room-name">${room.name}</span>
+            <span class="room-status">(${playerCount}/2 joueurs)</span>
+          </li>
+        `;
+        roomsList.append(roomHtml);
+      });
+    }
+
+    // Gestion du nom du joueur
+    $('#setName').click(() => {
+      playerName = $('#playerName').val().trim();
+      if (playerName) {
+        socket.emit('setName', playerName);
+        $('#loginSection').hide();
+        $('#roomSection').show();
+        // Demander la liste des salles
+        socket.emit('getRooms');
+      }
+    });
+
+    // Création d'une salle
+    $('#createRoom').click(() => {
+      const roomName = $('#roomName').val().trim();
+      if (roomName) {
+        socket.emit('createRoom', { room: roomName, player: playerName });
+      }
+    });
+
+    // Rejoindre une salle
+    $('#joinRoom').click(() => {
+      const roomName = $('#roomName').val().trim();
+      if (roomName) {
+        socket.emit('joinRoom', { room: roomName, player: playerName });
+      }
+    });
+
+    // Quitter une salle
+    $('#leaveRoom').click(() => {
+      socket.emit('leaveRoom', { room: currentRoom, player: playerName });
+      currentRoom = '';
+      $('#gameSection').hide();
+      $('#roomSection').show();
+      $('#gameStatus').text('').removeClass('winner draw');
+      // Rafraîchir la liste des salles
+      socket.emit('getRooms');
+    });
+
+    // Rafraîchir la liste des salles
+    $('#refreshRooms').click(() => {
+      socket.emit('getRooms');
+    });
+
+    // Clic sur une salle dans la liste
+    $('#activeRooms').on('click', '.room-item:not(.full)', function() {
+      const roomName = $(this).find('.room-name').text();
+      $('#roomName').val(roomName);
+    });
+
+    // Gestion des clics sur la grille
+    $('.cell').click(function() {
+      if ($(this).text() === '' && currentRoom) {
+        const index = $(this).data('index');
+        socket.emit('move', {
+          room: currentRoom,
+          move: {
+            index: index,
+            player: playerName,
+            symbol: playerSymbol
+          }
+        });
+      }
+    });
+
+    // Événements socket
+    socket.on('roomsList', (rooms) => {
+      updateRoomsList(rooms);
+    });
+
+    socket.on('roomCreated', (room) => {
+      currentRoom = room;
+      playerSymbol = 'X';  // Le créateur est toujours X
+      $('#roomSection').hide();
+      $('#gameSection').show();
+      $('#roomInfo').text(`Salle: ${room}`);
+      $('#player1 span').text(playerName + ' (X)');
+      updateBoard([]);
+      $('#gameStatus').text('').removeClass('winner draw');
+    });
+
+    socket.on('roomData', (data) => {
+      currentRoom = data.room;
+      if (data.players && data.players.length > 0) {
+        if (data.players[0] === playerName) {
+          playerSymbol = 'X';
+        } else {
+          playerSymbol = 'O';
+        }
+        $('#player1 span').text(data.players[0] + ' (X)');
+        if (data.players[1]) {
+          $('#player2 span').text(data.players[1] + ' (O)');
+        }
+      }
+      $('#roomSection').hide();
+      $('#gameSection').show();
+      $('#roomInfo').text(`Salle: ${data.room}`);
+      if (data.moves) {
+        updateBoard(data.moves);
+      }
+      if (data.scores) {
+        updateScores(data.scores);
+      }
+      $('#gameStatus').text('').removeClass('winner draw');
+    });
+
+    socket.on('playerJoined', ({ player, roomData }) => {
+      if (player !== playerName) {
+        $('#player2 span').text(player + ' (O)');
+      }
+      if (roomData.scores) {
+        updateScores(roomData.scores);
+      }
+    });
+
+    socket.on('playerLeft', ({ player, roomData }) => {
+      if (player !== playerName) {
+        $('#player2 span').text('En attente...');
+      }
+      if (roomData.scores) {
+        updateScores(roomData.scores);
+      }
+    });
+
+    socket.on('updateBoard', (data) => {
+      if (data.moves) {
+        updateBoard(data.moves);
+      }
+      if (data.scores) {
+        updateScores(data.scores);
+      }
+    });
+
+    socket.on('gameOver', (data) => {
+      if (data.draw) {
+        $('#gameStatus').text('Match nul !').addClass('draw');
+      } else {
+        const winnerText = data.winner === playerName ? 'Vous avez gagné !' : `${data.winner} a gagné !`;
+        $('#gameStatus').text(winnerText).addClass('winner');
+      }
+      updateScores(data.scores);
+      
+      // Désactiver temporairement le plateau
+      $('.cell').css('pointer-events', 'none');
+      
+      // Réactiver le plateau après 2 secondes
+      setTimeout(() => {
+        $('.cell').css('pointer-events', 'auto');
+        $('#gameStatus').text('').removeClass('winner draw');
+      }, 2000);
+    });
+
+    socket.on('error', (message) => {
+      alert(message);
+    });
+
+    // Fonction pour mettre à jour le plateau
+    function updateBoard(moves) {
+      $('.cell').text('');
+      moves.forEach(move => {
+        $(`.cell[data-index="${move.index}"]`).text(move.symbol);
+      });
+    }
+
+    // Fonction pour mettre à jour les scores
+    function updateScores(scores) {
+      const scoresHtml = Object.entries(scores)
+        .map(([player, score]) => `<div>${player}: ${score}</div>`)
+        .join('');
+      $('#scores').html(scoresHtml);
+    }
+
+    // Demander la liste des salles au chargement
+    socket.emit('getRooms');
+  </script>
+  <style>
+    .room-item {
+      cursor: pointer;
+      padding: 8px;
+      margin: 4px 0;
+      border: 1px solid var(--primary-color);
+      border-radius: var(--border-radius);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      transition: var(--transition);
+    }
+
+    .room-item:hover:not(.full) {
+      background: rgba(108, 92, 231, 0.1);
+    }
+
+    .room-item.full {
+      opacity: 0.5;
+      cursor: not-allowed;
+      background: rgba(255, 0, 0, 0.1);
+    }
+
+    .room-status {
+      font-size: 0.9em;
+      color: var(--secondary-color);
+    }
+
+    #refreshRooms {
+      margin-bottom: 1rem;
+      background: var(--secondary-color);
+    }
+  </style>
+</body>
+</html>
